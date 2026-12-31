@@ -636,16 +636,14 @@ class Processor(val channel: Channel[IO, TorrentEvent], client: KClient[IO], sup
       name = "events",
       image = "alpine:3.21".some,
       command = Seq(
-        "nc",
-        "-lk",
-        "-p",
-        "9000",
-        "-e",
-        "tail",
-        "-F",
-        "-n",
-        "+1",
-        "/var/torrentdam/events.json"
+        "sh",
+        "-c",
+        // Wait for the events file to exist before starting the listener.
+        // tail -F starts from the END when the file appears after tail starts,
+        // which skips the TorrentMetadata line. Using tail -f (lowercase) after
+        // the file exists ensures every connection reads from line 1.
+        "while [ ! -f /var/torrentdam/events.json ]; do sleep 0.1; done; " +
+        "exec nc -lk -p 9000 -e tail -n +1 -f /var/torrentdam/events.json"
       ).some,
       volumeMounts = Seq(
         VolumeMount(
