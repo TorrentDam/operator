@@ -244,7 +244,7 @@ object TransmissionServer:
       "addedDate" -> Json.fromLong(0),
       "doneDate" -> Json.fromLong(0),
       "startDate" -> Json.fromLong(0),
-      "rateDownload" -> Json.fromLong(0),
+      "rateDownload" -> Json.fromLong(ds.map(_.downloadRate(System.currentTimeMillis())).getOrElse(0L)),
       "rateUpload" -> Json.fromLong(0),
       "uploadedEver" -> Json.fromLong(0),
       "downloadedEver" -> Json.fromLong(downloadedEver),

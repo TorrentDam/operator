@@ -257,11 +257,41 @@ case class DownloadState(
     pieceLength: Long = 0,
     totalPieces: Long = 0,
     totalSize: Long = 0,
-    downloadedPieces: Long = 0
+    downloadedPieces: Long = 0,
+    windowStartMillis: Long = 0,
+    windowStartBytes: Long = 0,
+    lastPieceMillis: Long = 0
 ):
   def downloadedBytes: Long = downloadedPieces * pieceLength
   def leftUntilDone: Long = math.max(0, totalSize - downloadedBytes)
   def isFinished: Boolean = totalPieces > 0 && downloadedPieces >= totalPieces
+
+  // Sliding 1-minute window rate in bytes/sec.
+  // Returns 0 if no piece arrived in the last minute (stalled) or
+  // if the window hasn't accumulated enough data yet.
+  def downloadRate(nowMillis: Long): Long =
+    if lastPieceMillis <= 0 || nowMillis - lastPieceMillis > 60000 then 0
+    else
+      val elapsed = nowMillis - windowStartMillis
+      if elapsed < 5000 then 0
+      else (downloadedBytes - windowStartBytes) * 1000 / elapsed
+
+  // Call when a piece is downloaded. Resets the window if it has grown
+  // stale (> 2min) so old data doesn't skew the rate.
+  def recordPiece(nowMillis: Long, newDownloadedPieces: Long): DownloadState =
+    val newBytes = newDownloadedPieces * pieceLength
+    if windowStartMillis <= 0 || nowMillis - windowStartMillis > 120000 then
+      copy(
+        downloadedPieces = newDownloadedPieces,
+        windowStartMillis = nowMillis,
+        windowStartBytes = downloadedBytes,
+        lastPieceMillis = nowMillis
+      )
+    else
+      copy(
+        downloadedPieces = newDownloadedPieces,
+        lastPieceMillis = nowMillis
+      )
 
 case class ProcessorState(
     torrent: Option[Torrent] = None,
@@ -417,9 +447,20 @@ class Processor(val channel: Channel[IO, TorrentEvent], client: KClient[IO], sup
 
   private def applyEvent(event: DownloadEvent): IO[Unit] = event match
     case DownloadEvent.MetadataReceived(name, pieceLength, totalPieces, totalSize) =>
-      downloadState.set(DownloadState(name = name.some, pieceLength = pieceLength, totalPieces = totalPieces, totalSize = totalSize))
+      val now = System.currentTimeMillis()
+      downloadState.set(DownloadState(
+        name = name.some,
+        pieceLength = pieceLength,
+        totalPieces = totalPieces,
+        totalSize = totalSize,
+        windowStartMillis = now,
+        lastPieceMillis = now
+      ))
     case DownloadEvent.PieceDownloaded(index) =>
-      downloadState.update(ds => ds.copy(downloadedPieces = math.max(ds.downloadedPieces, index + 1)))
+      val now = System.currentTimeMillis()
+      downloadState.update(ds =>
+        ds.recordPiece(now, math.max(ds.downloadedPieces, index + 1))
+      )
 
   private def ensureService(resource: Torrent): IO[Unit] = async[IO]:
     val serviceName = serviceNameFor(resource)
